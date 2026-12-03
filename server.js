@@ -38,6 +38,17 @@ const pool = new Pool({
   port: process.env.DB_PORT,
 });
 
+// Ensure backwards-compatible optional columns exist on startup
+async function ensureOptionalColumns() {
+  try {
+    await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_number VARCHAR(20);');
+    await pool.query('ALTER TABLE vendors ADD COLUMN IF NOT EXISTS phone_number VARCHAR(20);');
+  } catch (err) {
+    console.warn('⚠️ Optional column migration check skipped:', err.message);
+  }
+}
+ensureOptionalColumns();
+
 app.use(cors());
 app.use(express.json());
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
@@ -65,18 +76,19 @@ const upload = multer({ storage: storage });
 // POST: Real Authentication Registration Route
 app.post('/api/register', async (req, res) => {
   // We accept 'name' which will be mapped to full_name (User) or store_name (Vendor)
-  const { name, email, password, role } = req.body;
+  const { name, email, password, role, phone_number } = req.body;
+  const phone = phone_number && String(phone_number).trim() ? String(phone_number).trim() : null;
 
   try {
     if (role === 'Vendor') {
       await pool.query(
-        'INSERT INTO vendors (store_name, email, password_hash) VALUES ($1, $2, $3)',
-        [name, email, password] // In production, hash this password before inserting!
+        'INSERT INTO vendors (store_name, email, password_hash, phone_number) VALUES ($1, $2, $3, $4)',
+        [name, email, password, phone] // In production, hash this password before inserting!
       );
     } else {
       await pool.query(
-        'INSERT INTO users (full_name, email, password_hash) VALUES ($1, $2, $3)',
-        [name, email, password]
+        'INSERT INTO users (full_name, email, password_hash, phone_number) VALUES ($1, $2, $3, $4)',
+        [name, email, password, phone]
       );
     }
 
@@ -182,7 +194,7 @@ app.get('/api/vendors/:id', async (req, res) => {
 
   try {
     const result = await pool.query(
-      'SELECT id, store_name, email, location_description, profile_image_url, cover_image_url, description, operating_hours, latitude, longitude FROM vendors WHERE id = $1',
+      'SELECT id, store_name, email, phone_number, location_description, profile_image_url, cover_image_url, description, operating_hours, latitude, longitude, is_active FROM vendors WHERE id = $1',
       [id]
     );
 
@@ -560,7 +572,7 @@ app.get('/api/users/:userId/standing', async (req, res) => {
   const { userId } = req.params;
   try {
     const result = await pool.query(
-      'SELECT id, full_name, email, COALESCE(strike_count, 0) AS strike_count, COALESCE(is_banned, false) AS is_banned FROM users WHERE id = $1',
+      'SELECT id, full_name, email, phone_number, COALESCE(strike_count, 0) AS strike_count, COALESCE(is_banned, false) AS is_banned FROM users WHERE id = $1',
       [userId]
     );
     if (result.rows.length === 0) {
